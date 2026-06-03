@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Chatbot</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>RAG Chatbot</h1>
+            <p class="subtitle">Ask questions about your documents</p>
+        </header>
+
+        <section class="upload-section">
+            <div class="upload-box" id="uploadBox">
+                <input type="file" id="fileInput" accept=".txt,.pdf" hidden>
+                <div class="upload-content">
+                    <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="17 8 12 3 7 8"></polyline>
+                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    <p>Drop your file here or <span class="browse-link">browse</span></p>
+                    <span class="file-types">Supports .txt and .pdf</span>
+                </div>
+            </div>
+            <div class="upload-actions">
+                <button id="uploadBtn" class="btn btn-primary">Upload Document</button>
+                <button id="clearBtn" class="btn btn-secondary">Clear Database</button>
+            </div>
+            <div id="statusMessage" class="status-message"></div>
+        </section>
+
+        <section class="chat-section">
+            <div class="chat-container">
+                <div id="chatMessages" class="chat-messages">
+                    <div class="message bot-message">
+                        <div class="message-content">
+                            Hello! Upload a document to get started. I can answer questions about the content you've provided.
+                        </div>
+                    </div>
+                </div>
+                <div class="chat-input-container">
+                    <input type="text" id="chatInput" placeholder="Ask a question about your document..." disabled>
+                    <button id="sendBtn" class="btn btn-primary send-btn" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <line x1="22" y1="2" x2="11" y2="13"></line>
+                            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('fileInput');
+        const uploadBox = document.getElementById('uploadBox');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const statusMessage = document.getElementById('statusMessage');
+        const chatMessages = document.getElementById('chatMessages');
+        const chatInput = document.getElementById('chatInput');
+        const sendBtn = document.getElementById('sendBtn');
+
+        let isDocumentLoaded = false;
+
+        uploadBox.addEventListener('click', () => fileInput.click());
+        uploadBox.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadBox.classList.add('drag-over');
+        });
+        uploadBox.addEventListener('dragleave', () => {
+            uploadBox.classList.remove('drag-over');
+        });
+        uploadBox.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadBox.classList.remove('drag-over');
+            if (e.dataTransfer.files.length) {
+                fileInput.files = e.dataTransfer.files;
+                handleFileUpload(e.dataTransfer.files[0]);
+            }
+        });
+
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) {
+                handleFileUpload(fileInput.files[0]);
+            }
+        });
+
+        uploadBtn.addEventListener('click', () => {
+            if (fileInput.files.length) {
+                handleFileUpload(fileInput.files[0]);
+            } else {
+                fileInput.click();
+            }
+        });
+
+        clearBtn.addEventListener('click', async () => {
+            clearBtn.disabled = true;
+            clearBtn.textContent = 'Clearing...';
+            try {
+                const response = await fetch('/clear', { method: 'POST' });
+                const data = await response.json();
+                if (data.success) {
+                    isDocumentLoaded = false;
+                    chatInput.disabled = true;
+                    sendBtn.disabled = true;
+                    chatMessages.innerHTML = `
+                        <div class="message bot-message">
+                            <div class="message-content">
+                                Database cleared! Upload a new document to continue chatting.
+                            </div>
+                        </div>
+                    `;
+                    showStatus('Database cleared successfully', 'success');
+                }
+            } catch (error) {
+                showStatus('Failed to clear database: ' + error.message, 'error');
+            }
+            clearBtn.disabled = false;
+            clearBtn.textContent = 'Clear Database';
+        });
+
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        sendBtn.addEventListener('click', sendMessage);
+
+        async function handleFileUpload(file) {
+            const validTypes = ['text/plain', 'application/pdf'];
+            if (!validTypes.includes(file.type)) {
+                showStatus('Please upload a .txt or .pdf file', 'error');
+                return;
+            }
+
+            uploadBtn.disabled = true;
+            uploadBtn.textContent = 'Uploading...';
+            showStatus(`Uploading ${file.name}...`, 'info');
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                const data = await response.json();
+
+                if (data.success) {
+                    isDocumentLoaded = true;
+                    chatInput.disabled = false;
+                    sendBtn.disabled = false;
+                    chatInput.focus();
+                    showStatus(data.message, 'success');
+                    
+                    chatMessages.innerHTML = `
+                        <div class="message bot-message">
+                            <div class="message-content">
+                                I've processed <strong>${data.filename}</strong>! ${data.message}. Ask me anything about its contents.
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    showStatus(data.error || 'Upload failed', 'error');
+                }
+            } catch (error) {
+                showStatus('Upload failed: ' + error.message, 'error');
+            }
+
+            uploadBtn.disabled = false;
+            uploadBtn.textContent = 'Upload Document';
+            fileInput.value = '';
+        }
+
+        async function sendMessage() {
+            const question = chatInput.value.trim();
+            if (!question || !isDocumentLoaded) return;
+
+            chatInput.value = '';
+            chatInput.disabled = true;
+            sendBtn.disabled = true;
+
+            const userMsg = document.createElement('div');
+            userMsg.className = 'message user-message';
+            userMsg.innerHTML = `<div class="message-content">${escapeHtml(question)}</div>`;
+            chatMessages.appendChild(userMsg);
+
+            const botMsg = document.createElement('div');
+            botMsg.className = 'message bot-message loading';
+            botMsg.innerHTML = `<div class="message-content"><span class="typing-indicator"><span></span><span></span><span></span></span></div>`;
+            chatMessages.appendChild(botMsg);
+
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+
+            try {
+                const response = await fetch('/ask', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ question })
+                });
+                const data = await response.json();
+
+                botMsg.classList.remove('loading');
+                if (data.answer) {
+                    botMsg.innerHTML = `<div class="message-content">${formatText(data.answer)}</div>`;
+                    if (data.sources && data.sources.length > 0) {
+                        const sourcesDiv = document.createElement('div');
+                        sourcesDiv.className = 'sources';
+                        sourcesDiv.innerHTML = `<details><summary>View Sources</summary>${data.sources.map(s => `<p class="source-item">${escapeHtml(s.content)}</p>`).join('')}</details>`;
+                        botMsg.querySelector('.message-content').appendChild(sourcesDiv);
+                    }
+                } else {
+                    botMsg.innerHTML = `<div class="message-content error">${data.error || 'An error occurred'}</div>`;
+                }
+            } catch (error) {
+                botMsg.classList.remove('loading');
+                botMsg.innerHTML = `<div class="message-content error">Error: ${escapeHtml(error.message)}</div>`;
+            }
+
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+            chatInput.disabled = false;
+            if (isDocumentLoaded) {
+                sendBtn.disabled = false;
+            }
+            chatInput.focus();
+        }
+
+        function showStatus(message, type) {
+            statusMessage.textContent = message;
+            statusMessage.className = `status-message ${type}`;
+            setTimeout(() => {
+                statusMessage.textContent = '';
+                statusMessage.className = 'status-message';
+            }, 5000);
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function formatText(text) {
+            return escapeHtml(text)
+                .replace(/\n\n/g, '</p><p>')
+                .replace(/\n/g, '<br>')
+                .replace(/^/, '<p>')
+                .replace(/$/, '</p>');
+        }
+
+        async function checkStatus() {
+            try {
+                const response = await fetch('/status');
+                const data = await response.json();
+                if (data.ready) {
+                    isDocumentLoaded = true;
+                    chatInput.disabled = false;
+                    sendBtn.disabled = false;
+                }
+            } catch (e) {}
+        }
+        checkStatus();
+    </script>
+</body>
+</html>
